@@ -1,4 +1,6 @@
 /* 지역 탐방(/local.html, /local/<코드>.html) — DESIGN.md 토큰만 쓴다 */
+/* 이 쪽은 html 에 pg-local 만 붙어 pg-privacy 의 body 여백 0 규칙이 안 걸린다 — 화면 양옆 8px 흰 띠를 없앤다 */
+html.pg-local body{margin:0}
 .lx{--n:var(--c-navy,#16305A);--g:var(--c-green,#0F5A4A);--au:var(--c-gold,#C99A2E);--ln:var(--c-line,#DDE2EA);--sl:var(--c-slate,#5A6474);--pp:#fff;--bg2:#F5F7FA;--tx:#1B2230;color:var(--tx);max-width:none;padding:0;margin:0}
 html[data-theme="dark"] .lx{--pp:#1A2030;--bg2:#131825;--ln:#2C3547;--sl:#A7B0BF;--tx:#EEF1F6}
 .lx *{box-sizing:border-box}

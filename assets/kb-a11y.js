@@ -16,7 +16,9 @@
       if(ps.dataset.kbPause||!ps.querySelector('.ps-row')) return; ps.dataset.kbPause='1';
       var b=document.createElement('button'); b.type='button'; b.className='kb-pause'; b.setAttribute('aria-pressed','false'); b.textContent='사진 흐름 멈추기';
       b.addEventListener('click',function(){ var on=ps.classList.toggle('kb-paused'); b.setAttribute('aria-pressed',on?'true':'false'); b.textContent=on?'사진 흐름 다시 보기':'사진 흐름 멈추기'; });
-      ps.parentNode.insertBefore(b,ps);
+      /* 사진 띠는 화면 끝까지 차므로, 바로 위 제목 묶음(.wrap)이 있으면 그 안에 넣어 왼쪽 여백을 맞춘다 */
+      var prev=ps.previousElementSibling;
+      if(prev&&prev.classList.contains('wrap')) prev.appendChild(b); else ps.parentNode.insertBefore(b,ps);
     });
   }
   /* 사진 크게 보기(#lb)는 Esc로도 닫힌다 (10 키보드 사용 보장) */
