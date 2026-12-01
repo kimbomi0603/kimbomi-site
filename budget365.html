@@ -23,7 +23,7 @@
 <link rel="preload" href="data/index.json" as="fetch" crossorigin>
 <link rel="preload" href="data/verify/status.json" as="fetch" crossorigin>
 <link rel="preload" href="data/gov-index.json" as="fetch" crossorigin><!-- 2026-11-12 첫 화면이 이 파일을 기다리느라 0.3~0.4초 늦었다: 색인과 함께 미리 받는다 -->
-<link rel="stylesheet" href="assets/kb.css?v=20261117">
+<link rel="stylesheet" href="assets/kb.css?v=20261201">
 
 
 <script id="chartjs" src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js" defer></script>
@@ -336,9 +336,9 @@ async function liveGov27(sg){ asofBusy(true,'열린재정에서 받는 중…');
     asofMsg(`<b>실시간 · 열린재정 2027 정부안</b> ${nowHM()} — 소관 합계 일치 ${same}/${M.length}${diff.length?` · 다름: ${esc(diff.join(', '))}`:''}`);
   }catch(e){ asofMsg('실시간 조회 실패 — '+esc(e.message||'')); } asofBusy(false); }
 
-async function loadIndex(){ /* 색인과 검증 판정표를 동시에 받는다 (2026-11-08, 첫 화면 속도) */ const [r]=await Promise.all([fetch('data/index.json'),loadVerify()]); S.index=await r.json();
+async function loadIndex(){ /* 색인과 검증 판정표를 동시에 받는다 (2026-11-08, 첫 화면 속도) · 2026-12-01 동네 기본 체력(KOSIS)도 함께 */ const [r,,vt]=await Promise.all([fetch('data/index.json'),loadVerify(),fetch('data/vitals.json').then(x=>x.ok?x.json():null).catch(()=>null)]); S.index=await r.json(); S.vtSrc=vt;
   S.vraw={}; S.index.rows.forEach(x=>{ S.vraw[x.laf_cd]={safety_2025:x.safety_2025,civil_2025:x.civil_2025,active_2025:x.active_2025,innov_2025:x.innov_2025}; });
-  vApplyIndex();
+  vApplyIndex(); vtApply();
   S.index.rows.forEach(x=>{ if(x.bnd_2026&&x.pop_2024!=null){ x.pop_pre=x.pop_2024; x.pop_2024=null; } S.byCd[x.laf_cd]=x; }); document.getElementById('stamp').textContent=asofTxt()+' 기준 · 원자료 전수 대조 '+String(S.vs.api_checked_at||S.vs.checked_at||'').slice(0,10).replace(/-0?/g,'.'); buildNav();
   loadGovIndex().then(buildNav).catch(function(){}); }
 const SIDO_SHORT={'전남광주통합특별시':'전남·광주','서울특별시':'서울','부산광역시':'부산','대구광역시':'대구','인천광역시':'인천','대전광역시':'대전','울산광역시':'울산','세종특별자치시':'세종','경기도':'경기','강원특별자치도':'강원','충청북도':'충북','충청남도':'충남','전북특별자치도':'전북','경상북도':'경북','경상남도':'경남','제주특별자치도':'제주'};
@@ -483,6 +483,54 @@ function vizFold(){ const app=document.getElementById('app'); if(!app) return;
 function rank(cd,get,better='high'){ const arr=S.index.rows.filter(x=>x.key_2024&&isN(get(x))); const me=arr.find(x=>x.laf_cd===cd); if(!me) return null; const v=Number(get(me)); const ahead=arr.filter(x=>better==='high'?Number(get(x))>v:Number(get(x))<v).length; const ties=arr.filter(x=>Number(get(x))===v).length; return {r:ahead+1,n:arr.length,t:ties>1?ties:0}; }
 const rk=o=>o?`<span class="rk" title="${o.t?'같은 값 '+o.t+'곳 공동':''}">${o.t?'공동 ':''}${o.r}/${o.n}위</span><span class="rkb" aria-hidden="true" title="전국 ${o.n}곳 중 ${o.r}위 위치"><i style="left:${o.n>1?((o.r-1)/(o.n-1)*100).toFixed(1):50}%"></i></span>`:'';
 
+/* ═══════════ 경제 지표 띠 (2026-12-01) ═══════════
+   한국은행 ECOS 100대 통계지표(KeyStatisticList)를 김보미.com 공용 중계(/api/live?src=open, CDN 1시간 보관)로 받는다.
+   지자체 값이 아니라 나라 전체 지표다. 원 값(DATA_VALUE)과 기준 시점(CYCLE)을 그대로 보여 주고 계산하지 않는다.
+   #ecoStrip(첫 화면 띠)과 [data-eco="지표 이름"](카드 안 한 줄)에 채운다. 못 받으면 아무것도 보이지 않는다. */
+const ECO_PICK=[['한국은행 기준금리','기준금리'],['국고채수익률(3년)','국고채 3년'],['예금은행 대출금리','은행 대출금리'],['원/달러 환율(종가)','원/달러'],['코스피지수','코스피'],['경제성장률(실질, 계절조정 전기대비)','경제성장률(전기비)'],['실업률','실업률'],['가계대출연체율','가계대출 연체율'],['소비자심리지수','소비자심리']];
+function ecoLoad(){ if(!S.eco) S.eco=fetch('/api/live?src=open&svc=ecos&op=KeyStatisticList&path=1/120').then(r=>r.ok?r.json():null).then(j=>{ const m={}; (j?.data?.KeyStatisticList?.row||[]).forEach(x=>{ if(x&&x.KEYSTAT_NAME&&x.DATA_VALUE!=null) m[x.KEYSTAT_NAME]=x; }); return Object.keys(m).length?m:null; }).catch(()=>null); return S.eco; }
+function ecoCyc(c){ c=String(c||''); if(/^\d{8}$/.test(c)) return c.slice(0,4)+'.'+Number(c.slice(4,6))+'.'+Number(c.slice(6)); if(/^\d{6}$/.test(c)) return c.slice(0,4)+'.'+Number(c.slice(4)); const q=c.match(/^(\d{4})Q(\d)$/); if(q) return q[1]+' '+q[2]+'분기'; return c; }
+function ecoVal(x){ const u=String(x.UNIT_NAME||'').trim(); const v=Number(x.DATA_VALUE); const t=isFinite(v)?v.toLocaleString('ko-KR',{maximumFractionDigits:3}):esc(x.DATA_VALUE); return t+(u&&!/=|None/.test(u)?(u==='%'?'%':' '+esc(u)):''); }
+let ecoBusy=false;
+async function ecoFill(){ const strip=document.getElementById('ecoStrip'), spots=[...document.querySelectorAll('[data-eco]:not([data-eco-done])')]; if((!strip||strip.dataset.done)&&!spots.length) return; if(ecoBusy) return; ecoBusy=true;
+  try{ const m=await ecoLoad(); if(!m) return;
+    if(strip&&!strip.dataset.done){ const it=ECO_PICK.filter(([k])=>m[k]); if(it.length){ strip.innerHTML=`<div class="eco" role="list" aria-label="오늘의 경제 지표"><b class="eco-h">경제 지표</b>${it.map(([k,l])=>`<span role="listitem"><em>${esc(l)}</em><b>${ecoVal(m[k])}</b><small>${ecoCyc(m[k].CYCLE)}</small></span>`).join('')}<a class="eco-s" href="https://ecos.bok.or.kr/" target="_blank" rel="noopener">한국은행 ECOS ↗</a></div>`; strip.dataset.done='1'; } }
+    spots.forEach(el=>{ const x=m[el.dataset.eco]; el.dataset.ecoDone='1'; if(!x) return; el.textContent=` · ${el.dataset.ecoLabel||x.KEYSTAT_NAME} ${ecoVal(x).replace(/&amp;/g,'&')}(${ecoCyc(x.CYCLE)}, 한국은행)`; });
+  } finally { ecoBusy=false; } }
+try{ new MutationObserver(()=>{ clearTimeout(ecoFill._t); ecoFill._t=setTimeout(ecoFill,60); }).observe(document.getElementById('app'),{childList:true}); }catch(e){}
+/* ═══════════ 동네 기본 체력 (2026-12-01) ═══════════
+   data/vitals.json — tools/build_vitals.py 가 KOSIS 원표(주민등록인구·인구이동·출생·지역별고용조사·시군구 GRDP)에서 뽑는다.
+   판정표 types 의 vt:* (L1 원 행 재계산 · L2 KOSIS 재조회 · 인구는 L3 재정공시 인구 교차)를 통과한 값만 남긴다. */
+function vtApply(){ const J=S.vtSrc; S.vt={src:(J&&J.src)||{},lg:{}}; if(!J||!J.lg) return;
+  Object.entries(J.lg).forEach(([cd,ks])=>{ const o={}; Object.entries(ks||{}).forEach(([k,v])=>{ if(vOk(cd,'vt:'+k)) o[k]=v; }); if(Object.keys(o).length) S.vt.lg[cd]=o; }); }
+function vtPrd(p,half){ p=String(p||''); if(p.length===6){ const m=p.slice(4); return p.slice(0,4)+(half?(m==='01'?' 상반기':' 하반기'):'.'+String(Number(m))); } return p; }
+function vtRank(cd,get,better='high'){ const me=S.byCd[cd]; if(!me) return null; const lv=me.level; const arr=S.index.rows.filter(x=>x.level===lv&&isN(get(x.laf_cd))); if(!arr.some(x=>x.laf_cd===cd)) return null; const v=Number(get(cd)); const ahead=arr.filter(x=>better==='high'?Number(get(x.laf_cd))>v:Number(get(x.laf_cd))<v).length; const ties=arr.filter(x=>Number(get(x.laf_cd))===v).length; return {r:ahead+1,n:arr.length,t:ties>1?ties:0}; }
+function vtChg(V){ return V&&isN(V.n)&&isN(V.n_prev)&&V.n_prev>0?(V.n-V.n_prev)/V.n_prev*100:null; }
+function vtCards(cd,m){ const V=S.vt?.lg?.[cd]; if(!V) return []; const here=[m.sigungu_new,m.sigungu_2024,m.sido_new,m.sido_2024].filter(Boolean);
+  const at=v=>v&&v.nm&&!here.includes(v.nm)?` · ${esc(v.nm)} 기준`:''; const L=S.vt.lg, out=[];
+  const p=V.pop; if(p&&isN(p.n)){ const c=vtChg(p), d=isN(p.n_prev)?p.n-p.n_prev:null;
+    out.push({l:`주민등록 인구 (${vtPrd(p.prd)})`,n:num(p.n),u:'명',s:(isN(d)?`1년 전보다 ${d>0?'+':''}${num(d)}명 (${c>0?'+':''}${c.toFixed(2)}%) · 순위는 증감률`:'경계 개편으로 1년 전과 비교하지 않음')+at(p)+' · 행정안전부',r:isN(c)?vtRank(cd,k=>vtChg(L[k]?.pop)):null}); }
+  const mv=V.move; if(mv&&isN(mv.net)) out.push({l:`인구 이동 (${vtPrd(mv.prd)}년)`,n:(mv.net>0?'+':'')+num(mv.net),u:'명',s:`전입 ${num(mv.in)} · 전출 ${num(mv.out)} · 순이동${at(mv)}`});
+  const b=V.birth; if(b&&isN(b.tfr)) out.push({l:`합계출산율 (${vtPrd(b.prd)}년)`,n:Number(b.tfr).toFixed(3),u:'명',s:`출생아 ${num(b.n)}명 · 여성 1명이 평생 낳을 아이 수${at(b)}<span data-eco="합계출산율" data-eco-label="전국"></span>`,r:vtRank(cd,k=>L[k]?.birth?.tfr)});
+  const e=V.emp; if(e&&isN(e.rate)) out.push({l:`고용률 (${vtPrd(e.prd,1)})`,n:pct(e.rate),u:'',s:`15세 이상 인구 중 취업자 · 지역별고용조사${at(e)}`,r:vtRank(cd,k=>L[k]?.emp?.rate)});
+  const g=V.grdp; if(g&&isN(g.mil)) out.push({l:`지역내총생산 (${vtPrd(g.prd)}년·명목)`,n:mkor(g.mil),u:'',s:`한 해 이 지역에서 새로 만든 가치의 합${at(g)} · 각 시·도 통계`,r:vtRank(cd,k=>L[k]?.grdp?.mil)});
+  return out; }
+function vtBlock(cd,m){ const C=vtCards(cd,m); setTimeout(()=>corpFill(cd),0); if(!C.length) return '<div id="corpBox"></div>'; const T=k=>`<div><div class="l">${k.l}</div><div class="n">${k.n}<small>${k.u}</small>${rk(k.r)}</div><div class="s">${k.s}</div></div>`;
+  return `<div class="vlead" id="vitals"><b>동네 기본 체력</b><span>사람·아이·일자리·경제 규모 · 순위는 같은 급(${esc(S.byCd[cd]?.level==='광역'?'시·도':'시·군·구')})끼리 · 통계청 KOSIS 원표</span></div><div class="kpi">${C.map(T).join('')}</div><div id="corpBox"></div>`; }
+
+/* 우리 동네 상장사 (2026-12-01) — data/corps.json(tools/build_corps.py, 금감원 OPENDART 기업개황 본사 주소).
+   판정표 vt:corp(L1 주소로 지자체 다시 정하기 · L2 기업개황 재조회)를 통과한 곳만. 회사를 누르면 최근 공시 5건을 DART 에서 바로 받는다. */
+function corpLoad(){ if(!S.corps) S.corps=fetch('data/corps.json').then(r=>r.ok?r.json():null).catch(()=>null); return S.corps; }
+async function corpFill(cd){ const box=document.getElementById('corpBox'); if(!box) return; const J=await corpLoad(); if(!J||!vOk(cd,'vt:corp')) return; const L=(J.lg||{})[cd]; if(!L||!L.length) return;
+  const y=L.filter(x=>x.k==='Y').length, k=L.filter(x=>x.k==='K').length, D=String(J.built_at||'').slice(0,10).replace(/-0?/g,'.');
+  box.innerHTML=`<details class="vmore" id="corps"><summary>본사를 둔 상장사 ${num(L.length)}곳 <span>유가증권 ${num(y)} · 코스닥 ${num(k)} · ${esc(L.slice(0,4).map(x=>x.n).join(' · '))}${L.length>4?' …':''}</span></summary>
+  <p class="mut" style="font-size:12.5px;margin:8px 0">금융감독원 DART 기업개황의 본사 주소 기준(${esc(D)} 수집). 회사 이름을 누르면 최근 공시 5건을 DART에서 바로 불러옵니다.</p>
+  <ul class="corpl">${L.map(x=>`<li><button type="button" data-corp="${esc(x.c)}" aria-expanded="false">${esc(x.n)}<small>${x.k==='Y'?'유가':'코스닥'}</small></button><div class="corpf" hidden></div></li>`).join('')}</ul></details>`;
+  box.querySelectorAll('[data-corp]').forEach(b=>b.addEventListener('click',async()=>{ const f=b.nextElementSibling; const open=b.getAttribute('aria-expanded')==='true'; b.setAttribute('aria-expanded',open?'false':'true'); f.hidden=open; if(open||f.dataset.done) return; f.textContent='공시 불러오는 중…';
+    const d=new Date(), e=d.toISOString().slice(0,10).replace(/-/g,''); d.setFullYear(d.getFullYear()-1); const bg=d.toISOString().slice(0,10).replace(/-/g,'');
+    try{ const j=await (await fetch('/api/live?src=open&svc=dart&op=list.json&corp_code='+encodeURIComponent(b.dataset.corp)+'&bgn_de='+bg+'&end_de='+e+'&page_count=5')).json(); const li=(j?.data?.list)||[];
+      f.innerHTML=li.length?li.map(r=>`<a href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${encodeURIComponent(r.rcept_no)}" target="_blank" rel="noopener"><span>${esc(String(r.rcept_dt||'').replace(/^(\d{4})(\d{2})(\d{2})$/,'$1.$2.$3'))}</span>${esc(r.report_nm)} ↗</a>`).join(''):'최근 1년 공시가 없습니다.'; f.dataset.done='1'; }
+    catch(err){ f.textContent='지금은 공시를 불러오지 못했습니다.'; } })); }
 /* ═══════════ 라우팅 ═══════════ */
 /* 뒤로 가기 — 이 사이트 안에서 온 기록이 있으면 한 단계 뒤로, 없으면(주소로 바로 들어온 경우) 한 단계 위 화면으로 */
 let NAVN=0;
@@ -541,7 +589,7 @@ function renderHome(sido){ const R=S.index.rows; const live=R.filter(x=>x.live_2
     <div class="stats"><div><b>${num(live.length)}<small>곳</small></b><span>2026 행정체계 지자체</span></div><div><b>${num(dbiz)}<small>건</small></b><span>올해 세부사업</span></div><div><b>${(bud/1e12).toLocaleString('ko-KR',{maximumFractionDigits:0})}<small>조원</small></b><span>2026 예산현액 단순 합계${heldN?' · 대조 중 '+heldN+'곳 제외':''}</span></div><div><b>${pct(bud?exe/bud*100:null)}</b><span>전국 집행률 (${ymd(asof)})</span></div></div>
     <div class="mut" style="font-size:12px;margin-top:6px;opacity:.85">단순 합계는 시·도가 시·군·구에 넘긴 돈이 양쪽에 함께 잡혀 실제 지출보다 큽니다. 모든 숫자는 원자료·API·교차 대조를 통과한 값만 씁니다.</div>
   </div></div>
-  <div class="wrap">
+  <div class="wrap"><div id="ecoStrip"></div>
   <div class="cansee" aria-label="여기서 볼 수 있는 것">
     <a href="#/lg/${(myCd()||'4678000')}/budget"><span class="no">01</span><b>세부사업 예산·집행</b><span>올해 세부사업 ${num(dbiz)}건. 사업마다 잡힌 돈과 오늘까지 쓴 비율.</span><i>→</i></a>
     <a href="#/lg/${(myCd()||'4678000')}/contract"><span class="no">02</span><b>계약대장 전수</b><span>2021년부터 누구와 얼마에 계약했는지, 그 업체가 전국 어디와 또 계약했는지까지.</span><i>→</i></a>
@@ -585,7 +633,7 @@ function renderLg(lg){ const m=lg.master, cd=lg.laf_cd, F=lg.fiscal||{}; const y
   const bnd=m.bnd_2026||null; const popPer=bnd?null:pop;   /* 2026-09-29: 경계가 바뀐 곳은 2024 인구로 2026 값을 나누지 않는다(가짜 1인당 방지) */
   const acc=lg.fiscal?.['2026']?.ACC||lg.fiscal?.['2025']?.ACC||y24.ACC; const accYr=lg.fiscal?.['2026']?.ACC?'2026':lg.fiscal?.['2025']?.ACC?'2025':'2024';
   const title=lgTitle(m); const gone=m.live_2026===false;
-  const summaryText=[`${title}.`, isN(pop)?`인구 ${num(pop)}명${bnd?'('+bnd.pre+', 2024)':''}.`:'', e26?`2026년 세부사업 ${num(e26.dbiz_count)}건, 예산현액 ${won(e26.sum.budget)} 중 ${won(e26.sum.exec)} 집행, 집행률 ${pct(e26.sum.rate)}, ${ymd(e26.exe_ymd)} 기준.`:'', y24.FISCAL?`2024년 결산 기준 재정자립도 ${pct(y24.FISCAL.rate2)}.`:'', isN(X.integrity_2025)?`2025년 종합청렴도 ${X.integrity_2025}등급.`:'', isN(X.bank_rate_2026)?`금고 이자율 ${pct(X.bank_rate_2026,2)}.`:''].filter(Boolean).join(' ');
+  const summaryText=[`${title}.`, isN(pop)?`인구 ${num(pop)}명${bnd?'('+bnd.pre+', 2024)':''}.`:'', (S.vt?.lg?.[cd]?.pop&&isN(S.vt.lg[cd].pop.n))?`주민등록 인구 ${num(S.vt.lg[cd].pop.n)}명(${vtPrd(S.vt.lg[cd].pop.prd)}).`:'', e26?`2026년 세부사업 ${num(e26.dbiz_count)}건, 예산현액 ${won(e26.sum.budget)} 중 ${won(e26.sum.exec)} 집행, 집행률 ${pct(e26.sum.rate)}, ${ymd(e26.exe_ymd)} 기준.`:'', y24.FISCAL?`2024년 결산 기준 재정자립도 ${pct(y24.FISCAL.rate2)}.`:'', isN(X.integrity_2025)?`2025년 종합청렴도 ${X.integrity_2025}등급.`:'', isN(X.bank_rate_2026)?`금고 이자율 ${pct(X.bank_rate_2026,2)}.`:''].filter(Boolean).join(' ');
   const kpis=[
     acc?{l:`예산·기금 총계 (${accYr} 본예산)`,n:eok(acc.ane_tott_amt),u:'억원',s:(isN(sumAll(acc.gen_acnt_amt,acc.pbco_spc_acnt_amt,acc.etc_spc_acnt_amt))&&isN(acc.fnd_amt)?`일반·특별회계 ${eok(sumAll(acc.gen_acnt_amt,acc.pbco_spc_acnt_amt,acc.etc_spc_acnt_amt))}억 + 기금 ${eok(acc.fnd_amt)}억 · `:'')+'지방재정365 ACEXBG',r:rank(cd,x=>x.fiscal?.acc_total)}:null,
     y24.EXEC?{l:'세출결산·기금 총계 (2024)',n:eok(y24.EXEC.tot_pfa_amt),u:'억원',s:(isN(sumAll(y24.EXEC.pfa_amt1,y24.EXEC.pfa_amt2,y24.EXEC.pfa_amt3))&&isN(y24.EXEC.pfa_amt4)?`일반·특별회계 ${eok(sumAll(y24.EXEC.pfa_amt1,y24.EXEC.pfa_amt2,y24.EXEC.pfa_amt3))}억 + 기금 ${eok(y24.EXEC.pfa_amt4)}억 · `:'')+'지방재정365 AJGCF',r:rank(cd,x=>x.fiscal?.stl_total)}:null,
@@ -594,7 +642,7 @@ function renderLg(lg){ const m=lg.master, cd=lg.laf_cd, F=lg.fiscal||{}; const y
     y24.M_HEDFC?{l:'채무액 · 예산 대비 (2024)',n:isN(y24.M_HEDFC.pfa_amt1)?(y24.M_HEDFC.pfa_amt1===0?'0':(y24.M_HEDFC.pfa_amt1/1e8).toLocaleString('ko-KR',{maximumFractionDigits:1})):NA,u:'억원',s:'채무비율 '+pct(y24.M_HEDFC.rate,2)+' · HEDFC',r:rank(cd,x=>x.fiscal?.debt_rate,'low')}:null,
     {l:'종합청렴도 (2025)',n:isN(X.integrity_2025)?X.integrity_2025:NA,u:isN(X.integrity_2025)?'등급':'',s:isN(X.integrity_2025)?'국민권익위 · 1등급이 최상':'평가 미포함(235곳 대상)'},
     X.safety_2025?{l:'지역안전지수 평균 (2025)',n:(X.safety_2025.reduce((a,b)=>a+b,0)/6).toFixed(1),u:'등급',s:'행안부 6개 분야 평균 · 1등급이 가장 안전',r:rank(cd,x=>x.safety_2025?x.safety_2025.reduce((a,b)=>a+b,0)/6:null,'low')}:null,
-    {l:'금고 이자율 (2026.1 공개)',n:pct(X.bank_rate_2026,2),u:'',s:'행정안전부 2026.1.27',r:rank(cd,x=>x.bank_rate_2026)},
+    {l:'금고 이자율 (2026.1 공개)',n:pct(X.bank_rate_2026,2),u:'',s:'행정안전부 2026.1.27<span data-eco="한국은행 기준금리" data-eco-label="지금 기준금리"></span>',r:rank(cd,x=>x.bank_rate_2026)},
     y24.M_UNIST?{l:'통합재정수지 비율 (2024)',n:pct(y24.M_UNIST.rate,2),u:'',s:'수입−지출 균형 · UNIST'}:null,
     y24.M_ELYET?{l:'신속집행률 (2024 상반기)',n:pct(y24.M_ELYET.rate1,2),u:'',s:'상반기 목표 대비 · ELYET'}:null,
     y24.M_EAGGD?{l:'사회복지비 비중 (2024)',n:pct(y24.M_EAGGD.rate,2),u:'',s:'세출 중 복지 · EAGGD'}:null,
@@ -602,7 +650,8 @@ function renderLg(lg){ const m=lg.master, cd=lg.laf_cd, F=lg.fiscal||{}; const y
     y24.M_GAECF?{l:'행사·축제경비 비율 (2024)',n:pct(y24.M_GAECF.rate,2),u:'',s:'금액 '+won(y24.M_GAECF.total)+' · GAECF'}:null,
     y24.M_DDJAB?{l:'업무추진비 비율 (2024)',n:pct(y24.M_DDJAB.boe_rt,2),u:'',s:'금액 '+won(y24.M_DDJAB.boe)+' · DDJAB'}:null,
   ].filter(Boolean);
-  const badges=`<div class="badges">${isN(pop)?`<span class="badge">인구 <b>${num(pop)}</b>명 <span style="opacity:.6">2024 공시${bnd?' · '+esc(bnd.pre):''}</span></span>`:''}${isN(hh)?`<span class="badge">세대 <b>${num(hh)}</b> <span style="opacity:.6">2026.7</span></span>`:''}${X.demo_202607?`<span class="badge">20~39세 <b>${pct(X.demo_202607.youth_ratio)}</b></span><span class="badge">70세 이상 <b>${pct(X.demo_202607.over70_ratio)}</b></span>`:''}${isN(y24.M_BJHJB?.one_llx_smam)?`<span class="badge">1인당 지방세 <b>${num(y24.M_BJHJB.one_llx_smam)}</b>천원</span>`:''}${isN(y24.M_HCDIB?.rate)?`<span class="badge">1인당 세출예산 <b>${num(y24.M_HCDIB.rate)}</b>천원</span>`:''}</div>
+  const vp=S.vt?.lg?.[cd]?.pop, vpc=vtChg(vp);
+  const badges=`<div class="badges">${vp&&isN(vp.n)?`<a class="badge" href="#vitals" onclick="event.preventDefault();document.getElementById('vitals')?.scrollIntoView({behavior:'smooth'})">주민등록 인구 <b>${num(vp.n)}</b>명 <span style="opacity:.6">${vtPrd(vp.prd)}${isN(vpc)?' · 1년 '+(vpc>0?'+':'')+vpc.toFixed(1)+'%':''}</span></a>`:''}${isN(pop)?`<span class="badge">인구 <b>${num(pop)}</b>명 <span style="opacity:.6">2024 공시${bnd?' · '+esc(bnd.pre):''}</span></span>`:''}${isN(hh)?`<span class="badge">세대 <b>${num(hh)}</b> <span style="opacity:.6">2026.7</span></span>`:''}${X.demo_202607?`<span class="badge">20~39세 <b>${pct(X.demo_202607.youth_ratio)}</b></span><span class="badge">70세 이상 <b>${pct(X.demo_202607.over70_ratio)}</b></span>`:''}${isN(y24.M_BJHJB?.one_llx_smam)?`<span class="badge">1인당 지방세 <b>${num(y24.M_BJHJB.one_llx_smam)}</b>천원</span>`:''}${isN(y24.M_HCDIB?.rate)?`<span class="badge">1인당 세출예산 <b>${num(y24.M_HCDIB.rate)}</b>천원</span>`:''}</div>
   `;
   const app=document.getElementById('app');
   app.innerHTML=lgBand(lg,'',badges)+`<div class="wrap">
@@ -620,6 +669,7 @@ function renderLg(lg){ const m=lg.master, cd=lg.laf_cd, F=lg.fiscal||{}; const y
   </div>`}
   ${(()=>{ const T=k=>`<div><div class="l">${k.l}</div><div class="n">${k.n}<small>${k.u}</small>${rk(k.r)}</div><div class="s">${k.s}</div></div>`; const a=kpis.slice(0,8), b=kpis.slice(8);
     return `<div class="vlead"><b>핵심 지표</b><span>살림 규모·자립·빚·청렴·안전 · 전국 순위는 243곳 가운데 자리</span></div><div class="kpi">${a.map(T).join('')}</div>${b.length?`<details class="vmore"><summary>지표 ${b.length}개 더 보기 <span>${b.map(k=>k.l.replace(/ \(.*$/,'')).join(' · ')}</span></summary><div class="kpi">${b.map(T).join('')}</div></details>`:''}`; })()}
+  ${vtBlock(cd,m)}
 
   ${e26?`<section class="sec"><div class="sech"><span class="no">01</span><h2>올해 집행 현황</h2><span class="basis">2026 회계연도 · ${ymd(e26.exe_ymd)} 기준 · 지방재정365 세부사업별 세출</span></div>
   <div class="grid2">

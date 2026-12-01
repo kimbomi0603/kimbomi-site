@@ -438,3 +438,21 @@ html.pg-report .hero .g3t p{color:#4A5464}
 /* 2026-11-17: 어두운 화면에서 '펼쳐 보기' 단추가 밝은 바탕에 흰 글자라 흐리던 문제 */
 html.pg-budget365[data-theme="dark"] .vsec[aria-expanded="false"]{color:#10141C}
 html.pg-budget365[data-theme="dark"] .vsec[aria-expanded="false"]::before{background:#10141C}
+/* 2026-12-01 우리동네365 경제 지표 띠(한국은행 ECOS) — budget365 #ecoStrip */
+:where(.pg-budget365) .eco{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 16px;margin:16px 0 4px;padding:10px 14px;border:1px solid var(--line-2);border-radius:12px;background:var(--card);font-size:13px}
+:where(.pg-budget365) .eco .eco-h{font-size:12px;color:var(--mut);margin-right:2px}
+:where(.pg-budget365) .eco span{display:inline-flex;align-items:baseline;gap:5px;white-space:nowrap}
+:where(.pg-budget365) .eco em{font-style:normal;color:var(--mut)}
+:where(.pg-budget365) .eco span b{font-variant-numeric:tabular-nums}
+:where(.pg-budget365) .eco small{font-size:11px;color:var(--mut)}
+:where(.pg-budget365) .eco .eco-s{margin-left:auto;font-size:11.5px;text-decoration:underline}
+@media (max-width:640px){:where(.pg-budget365) .eco{gap:4px 12px;font-size:12.5px}:where(.pg-budget365) .eco .eco-s{margin-left:0}}
+/* 2026-12-01 우리동네365 본사 상장사 목록(DART) */
+:where(.pg-budget365) .corpl{list-style:none;margin:6px 0 4px;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(200px,100%),1fr));gap:6px}
+:where(.pg-budget365) .corpl button{width:100%;text-align:left;display:flex;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--line-2);border-radius:8px;background:var(--card);font:inherit;font-size:13.5px;color:inherit;cursor:pointer}
+:where(.pg-budget365) .corpl button small{color:var(--mut);font-size:11.5px}
+:where(.pg-budget365) .corpl button[aria-expanded="true"]{border-color:var(--navy)}
+:where(.pg-budget365) .corpf{padding:6px 4px 8px;font-size:12.5px;line-height:1.6}
+:where(.pg-budget365) .corpf a{display:block;text-decoration:underline;text-underline-offset:2px}
+:where(.pg-budget365) .corpf a span{color:var(--mut);margin-right:6px;font-variant-numeric:tabular-nums}
+:where(.pg-budget365) .corpl li:has(> button[aria-expanded="true"]){grid-column:1/-1}

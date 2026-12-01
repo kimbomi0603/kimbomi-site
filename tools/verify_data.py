@@ -530,6 +530,132 @@ def l2_ext(L, lgs):
         L.mark(cd, 'x:ext_2024', 'L2', not bad, '; '.join(bad[:3]))
     return None
 
+
+# ─────────────────────────────── 우리동네 기본 체력(KOSIS) ───────────────────────────────
+# data/vitals.json(화면값) ↔ data/vitals_raw.json(값을 뽑은 KOSIS 원 행). tools/build_vitals.py 가 만든다.
+VT_KEYS = ('pop', 'move', 'birth', 'emp', 'grdp')
+def load_vitals():
+    try:
+        V = json.load(open(os.path.join(ROOT, 'data/vitals.json'), encoding='utf-8'))
+        R = json.load(open(os.path.join(ROOT, 'data/vitals_raw.json'), encoding='utf-8'))
+        return V, R
+    except Exception:
+        return None, None
+
+def l1_vitals(L, V, R):
+    """L1: 저장해 둔 원 행으로 화면값을 다시 계산해 같은지, 원 행 지역 이름이 그 지자체와 맞는지."""
+    sys.path.insert(0, os.path.join(ROOT, 'tools'))
+    import build_vitals as BV
+    for cd, ks in (V.get('lg') or {}).items():
+        for k, v in ks.items():
+            rr = ((R.get('raw') or {}).get(cd) or {}).get(k)
+            if not rr: L.mark(cd, 'vt:' + k, 'L1', False, '원 행 없음'); continue
+            again = BV.calc(k, rr)
+            L.mark(cd, 'vt:' + k, 'L1', again == v, f'원 행 재계산 {again} ≠ 저장 {v}')
+
+def l2_vitals(L, V, R, workers=6):
+    """L2: 원 행이 나온 KOSIS 표를 지금 다시 불러, 원 행 값(DT)이 한 자리까지 같은지."""
+    sys.path.insert(0, os.path.join(ROOT, 'tools'))
+    import build_vitals as BV
+    need = {}
+    for cd, ks in (R.get('raw') or {}).items():
+        for k, rr in ks.items():
+            for r in rr: need.setdefault((r[0], r[1], k), []).append((cd, r))
+    got = {}
+    def pull(t):
+        tbl, org, k = t
+        try:
+            if k == 'grdp':
+                d = BV.kosis_rows(org, tbl, 'Y', 2, 'ALL', obj2=True)
+            else:
+                s = BV.SPEC[k]; d = BV.kosis_rows(s['org'], tbl, s['prd'], s['n'] + 1, s['itm'])
+            return t, d
+        except Exception as e:
+            return t, None
+    with cf.ThreadPoolExecutor(workers) as ex:
+        for t, d in ex.map(pull, list(need)): got[t] = d
+    miss = []
+    for t, lst in need.items():
+        d = got.get(t)
+        if d is None: miss.append(t[0]); continue
+        idx = {}
+        for x in d:
+            if t[2] == 'grdp':   # 지역내총생산(시장가격) 행만, 지역 축 코드로
+                a_, b_ = str(x.get('C1_NM') or '').strip(), str(x.get('C2_NM') or '').strip()
+                if a_.startswith('지역내총생산'): rc = x.get('C2')
+                elif b_.startswith('지역내총생산'): rc = x.get('C1')
+                else: continue
+                idx[(f"{t[1]}-{rc}", (x.get('ITM_NM') or '').strip(), x.get('PRD_DE'))] = x.get('DT')
+            else:
+                idx[(x.get('C1'), x.get('ITM_ID'), x.get('PRD_DE'))] = x.get('DT')
+        for cd, r in lst:
+            tbl, org, c1, c1nm, c2, itm, prd, dt = r
+            cur = idx.get((c1, itm, prd))
+            ok = cur is not None and str(cur).strip() == str(dt).strip()
+            L.mark(cd, 'vt:' + t[2], 'L2', ok, f'{tbl} {c1nm} {itm} {prd} 저장 {dt} ≠ 재조회 {cur}')
+    return ('KOSIS 재조회 무응답(판정 보류): ' + ', '.join(sorted(set(miss)))) if miss else None
+
+def l3_vitals_pop(L, V, lgs):
+    """L3: 주민등록인구(KOSIS 최근 달)를 지방재정365 재정공시 인구(BJHJB, 2024)와 교차 — 같은 곳이면 크게 다를 수 없다.
+    경계가 바뀐 곳(2026.7 개편)은 비교 대상이 아니므로 판정하지 않는다."""
+    for cd, ks in (V.get('lg') or {}).items():
+        p = (ks.get('pop') or {}).get('n'); lg = lgs.get(cd) or {}
+        m = lg.get('master') or {}
+        if p is None or m.get('bnd_2026') or m.get('new_2026'): continue
+        ref = (((lg.get('fiscal') or {}).get('2024') or {}).get('M_BJHJB') or {}).get('pptn_num')
+        if not ref: continue
+        r = p / ref
+        L.mark(cd, 'vt:pop', 'L3', 0.85 <= r <= 1.15, f'주민등록 {p:,} ↔ 재정공시 인구 {ref:,} (비 {r:.2f})')
+
+
+# ─────────────────────────────── 우리 동네 상장사(OPENDART) ───────────────────────────────
+def load_corps():
+    try:
+        return (json.load(open(os.path.join(ROOT, 'data/corps.json'), encoding='utf-8')),
+                json.load(open(os.path.join(ROOT, 'data/corps_raw.json'), encoding='utf-8')))
+    except Exception:
+        return None, None
+
+def l1_corps(L, C, CR):
+    """L1: 저장한 기업개황 원 응답의 본사 주소로 지자체를 다시 정해, 화면 목록에 그 회사가 그 지자체로 들어 있는지."""
+    sys.path.insert(0, os.path.join(ROOT, 'tools'))
+    import build_corps as BC, build_vitals as BV
+    M = BV.masters(); ix = json.load(open(os.path.join(ROOT, 'data/index.json'), encoding='utf-8'))
+    alive = {r['laf_cd'] for r in ix['rows'] if str(r.get('live_2026')) != 'False'}
+    M = {cd: m for cd, m in M.items() if cd in alive}
+    raw = CR.get('raw') or {}
+    for cd, lst in (C.get('lg') or {}).items():
+        bad = []
+        for x in lst:
+            r = raw.get(x['c'])
+            if not r: bad.append(f"{x['n']} 원 응답 없음"); continue
+            again = BC.region_of(r.get('adres'), M)
+            if again != cd: bad.append(f"{x['n']} 주소 {r.get('adres')} → {again}")
+            if (r.get('stock_name') or r.get('corp_name')) != x['n']: bad.append(f"{x['n']} 이름 불일치")
+        L.mark(cd, 'vt:corp', 'L1', not bad, '; '.join(bad[:3]))
+
+def l2_corps(L, C, workers=6):
+    """L2: 기업개황을 지금 다시 불러 본사 주소·종목코드가 저장한 것과 같은지."""
+    sys.path.insert(0, os.path.join(ROOT, 'tools'))
+    import build_corps as BC
+    CR = json.load(open(os.path.join(ROOT, 'data/corps_raw.json'), encoding='utf-8')).get('raw') or {}
+    want = {x['c']: cd for cd, lst in (C.get('lg') or {}).items() for x in lst}
+    got = {}
+    with cf.ThreadPoolExecutor(workers) as ex:
+        for code, d in ex.map(BC.company, list(want)): got[code] = d
+    if sum(1 for v in got.values() if v is None) > len(want) * 0.2:
+        return 'DART 재조회 무응답이 많아 판정 보류'
+    per = {}
+    for code, cd in want.items():
+        d = got.get(code)
+        if d is None: continue
+        r = CR.get(code) or {}
+        ok = re.sub(r'\s+', ' ', str(d.get('adres') or '')).strip() == re.sub(r'\s+', ' ', str(r.get('adres') or '')).strip() and d.get('stock_code') == r.get('stock_code')
+        if not ok: per.setdefault(cd, []).append(f"{r.get('corp_name')} 주소·종목코드 바뀜")
+        else: per.setdefault(cd, [])
+    for cd, bad in per.items(): L.mark(cd, 'vt:corp', 'L2', not bad, '; '.join(bad[:3]))
+    return None
+
 # ─────────────────────────────── 계약대장 ───────────────────────────────
 def l1_ctrt(L, cd, K, nat):
     """계약 요약(data/ctrt/<cd>.txt): 연도 합 = 전체, 분야 합 = 전체, 목록(index.json ctrt_nat) = 파일"""
@@ -659,6 +785,10 @@ def main():
         l1_index(L, cd, rows[cd], lg)
         l1_extra(L, cd, rows[cd], lg)
     have_docs = l1_docs(L, lgs, rows, ix) | l1_sido(L, lgs, rows)
+    VT, VR = load_vitals()
+    if VT: l1_vitals(L, VT, VR); l3_vitals_pop(L, VT, lgs)
+    CO, COR = load_corps()
+    if CO: l1_corps(L, CO, COR)
     stale_ct = {}
     ctrt = {}
     for cd in lgs:
@@ -699,6 +829,12 @@ def main():
                 if done % 200 == 0: print(f'  집행 대조 {done}/{len(tasks)} ({int(time.time() - t0)}초)', flush=True)
         err = l2_pledge(L, lgs, pledge)
         if err: notes.append(err)
+        if VT:
+            err = l2_vitals(L, VT, VR, a.workers)
+            if err: notes.append(err)
+        if CO:
+            err = l2_corps(L, CO, a.workers)
+            if err: notes.append(err)
     # 선관위 당선인 ↔ 지자체 시·도 (오프라인 L3)
     for cd, p in (pledge.get('lg') or {}).items():
         w = p.get('w') or {}; m = (lgs.get(cd) or {}).get('master') or {}
@@ -724,6 +860,8 @@ def main():
             'ix:civil_2025': ['L1', 'L5'], 'ix:active_2025': ['L1', 'L5'], 'ix:innov_2025': ['L1', 'L5'], 'ix:joint': ['L1', 'L5'],
             'sd:item': ['L1'], 'sd:budget': ['L1', 'L3'],
         }.items() if k in have_docs},
+        **({'vt:pop': ['L1', 'L2', 'L3'], 'vt:move': ['L1', 'L2'], 'vt:birth': ['L1', 'L2'], 'vt:emp': ['L1', 'L2'], 'vt:grdp': ['L1', 'L2']} if VT else {}),
+        **({'vt:corp': ['L1', 'L2']} if CO else {}),
     }
     prev = {}
     if os.path.exists(STATUS):
